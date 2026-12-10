@@ -60,7 +60,7 @@ class Transcription(unittest.TestCase):
         self.assertEqual(by_name["The New Stack"].domain, "thenewstack.io")
 
     def test_blocked_domains(self):
-        self.assertEqual(set(sources.blocked_domains()), {"reuters.com", "arstechnica.com"})
+        self.assertEqual(set(sources.blocked_domains()), {"reuters.com", "arstechnica.com", "apnews.com"})
         self.assertTrue(sources.is_blocked("www.reuters.com"))
         self.assertFalse(sources.is_blocked("example.com"))
 

@@ -64,7 +64,7 @@ RUN_COST_CEILING_USD = 3.0
 # A failed fetch is retried next run only if the failure could be temporary. A PDF, a
 # robots.txt refusal or a page that is not text will fail the same way again, and paying for
 # that on every run, twenty at a time, is waste.
-TRANSIENT_FETCH_ERRORS = ("too_many_requests", "unavailable", "no_fetch_result", "max_uses_exceeded")
+TRANSIENT_FETCH_ERRORS = ("too_many_requests", "unavailable", "no_fetch_result", "max_uses_exceeded", "rejected_408", "rejected_409")
 # One domain cannot take the whole fetch budget: arXiv alone would otherwise fill all twenty
 # slots and leave the lab blogs, the MCP blog and the changelog unread.
 MAX_FETCHES_PER_DOMAIN = 4
@@ -203,7 +203,8 @@ class Stats:
     corroborated: int = 0
     fetched: int = 0
     fetch_failed: int = 0
-    refused: list[dict] = field(default_factory=list)   # pages the model refused to read, twice: {item, domain, why}; each one drops that story (Run 10)
+    refused: list[dict] = field(default_factory=list)   # pages the model refused to read, twice, or the API rejected: {item, domain, why}; each one drops that story (Run 10, Run 11)
+    rejected: int = 0         # fetches the API rejected (a 4xx): the item is failed and the Reader goes on (Run 11)
     left_for_later: int = 0   # relevant and not fetched this run: over the per-run or per-domain cap
     dated_out: int = 0        # fetched, and the page's own date put it outside the window
     merged: int = 0           # fetched, and the deduplication gate folded it into another item (agents/dedupe.py)
@@ -534,6 +535,8 @@ class Fetched:
     text: str | None
     error: str | None
     cost_usd: float
+    unreachable: tuple = ()      # domains the API said the fetch tool cannot reach (a 400 that names them)
+    request_id: str | None = None
 
 
 def _get(obj, key, default=None):
@@ -567,6 +570,14 @@ def extract_fetch_result(message, expect_domain: str | None = None) -> tuple[str
 
 
 REFUSED = "model_refused_twice"
+SYSTEMIC_REJECTIONS = ("401", "403", "404")     # the same for every item: the stage fails (and says so) rather than dropping all twenty
+REJECTED = "rejected_"        # fetch_error "rejected_400:<reason>": the API refused the request itself (Run 11)
+
+
+def rejected_code(e: llm.ModelRejected) -> str:
+    """The HTTP status of a rejected call ("rejected 400" is its stop_reason), or "4xx" when it cannot be read."""
+    m = re.search(r"\d{3}", str(e.stop_reason or ""))
+    return m.group(0) if m else "4xx"
 
 
 def fetch_text(client, url: str, *, conn=None, phase: str = FETCH_PHASE, user_id: str = USER_ID) -> Fetched:
@@ -583,6 +594,13 @@ def fetch_text(client, url: str, *, conn=None, phase: str = FETCH_PHASE, user_id
         )
     except llm.ModelRefusal as e:       # refused twice: this story is dropped, the week goes on (agents/weekly.py names it in the review note)
         return Fetched(None, REFUSED, e.cost)
+    except llm.ModelRejected as e:      # the API refused this one request (a 4xx; it ran nothing and billed nothing): this story is dropped, the Reader goes on.
+        code = rejected_code(e)         # BudgetExceeded and LedgerUnavailable are not ModelCallErrors and still propagate
+        if code in SYSTEMIC_REJECTIONS:  # a bad key, no permission or a retired model fails every fetch alike: that is the run's failure, not one page's
+            raise
+        why = " ".join(str(e).split())
+        unreachable = tuple(sources.inaccessible_domains(why, tool["allowed_domains"])) if code == "400" else ()
+        return Fetched(None, f"{REJECTED}{code}:{why}"[:300], e.cost, unreachable, e.request_id)
     text, error = extract_fetch_result(message, sources.domain_of(url))
     if text is not None and not text.strip():
         text, error = None, "empty_page"
@@ -628,8 +646,10 @@ def fetch_and_store(conn, client, item_id, url: str, now: datetime, stats: Stats
     published before the window is skipped (after it was paid for, since only the page can say), even
     though a feed or an aggregator surfaced it today. `enforce_window` is off for a URL a person added.
     """
-    if sources.is_blocked(sources.domain_of(url)):
-        items.mark(conn, item_id, "skipped", error="this site refuses fetchers; use a syndicated copy and anchor to a primary document")
+    blocked = sources.all_blocked(conn, now)      # the curated list plus the domains the fetch tool refused in an earlier run
+    if sources.is_blocked(sources.domain_of(url), blocked):
+        why = blocked.get(sources.domain_of(url)) or next((w for b, w in blocked.items() if sources.domain_of(url).endswith("." + b)), "")
+        items.mark(conn, item_id, "skipped", error="this site refuses fetchers; use a syndicated copy and anchor to a primary document" + (f" ({why})" if why and why.startswith("the fetch tool") else ""))
         stats.fetch_failed += 1
         return False
     got = fetch_text(client, url, conn=conn)  # BudgetExceeded and LedgerUnavailable propagate
@@ -639,6 +659,11 @@ def fetch_and_store(conn, client, item_id, url: str, now: datetime, stats: Stats
         stats.fetch_failed += 1
         if got.error == REFUSED:
             stats.refused.append({"item": str(item_id), "domain": sources.domain_of(url), "why": "the model refused to read this page, twice"})
+        elif got.error and got.error.startswith(REJECTED):
+            stats.rejected += 1
+            stats.refused.append({"item": str(item_id), "domain": sources.domain_of(url), "why": f"the API rejected the fetch ({got.error.split(':', 1)[0][len(REJECTED):]})"})
+            if got.unreachable:       # remembered, so no later run pays for another try
+                sources.learn_blocked(conn, list(got.unreachable), got.error.split(":", 1)[1].strip(), now, got.request_id)
         return False
     dated = page_date(got.text) if enforce_window else None
     if dated is not None and now - dated > WINDOW:
@@ -671,7 +696,7 @@ def select_for_fetch(conn, now: datetime, limit: int = MAX_FETCHES_PER_RUN, user
         "FROM items i JOIN sources s ON s.id = i.source_id WHERE (i.status = 'discovered' OR (i.status = 'failed' "
         "AND split_part(i.fetch_error, ':', 1) = ANY(%s))) AND i.discovered_at > %s AND i.discovered_at <= %s",
         (list(TRANSIENT_FETCH_ERRORS), now - WINDOW, now)).fetchall()
-    blocked = sources.blocked_domains()
+    blocked = sources.all_blocked(conn, now)
     rings = rank.load_rings(conn, user_id)
     chosen = rank.choose_fetches(rank.load_candidates(conn, rows), rings, limit, surfaceable=lambda c: items.surfaceable(conn, c["id"]),
                                  blocked=lambda c: sources.is_blocked(c["domain"], blocked))   # a blocked domain refuses fetchers: discovery and corroboration only
@@ -759,6 +784,9 @@ def add_url(conn, client, url: str, now: datetime, user_id: str = USER_ID) -> di
         return {"item": str(iid), "created": False, "fetched": True, "already_fetched": True, "cost_usd": 0.0}
     ok = fetch_and_store(conn, client, iid, url, now, stats, enforce_window=False)
     out = {"item": str(iid), "created": created, "fetched": ok, "cost_usd": round(stats.fetch_cost_usd, 6)}
+    if not ok:      # a refusal the caller can show: the page could not be read, and why (Run 11)
+        err = conn.execute("SELECT fetch_error FROM items WHERE id = %s", (iid,)).fetchone()[0]
+        out["refused"] = (err or "the page could not be fetched")[:200]
     if ok:
         # The same layers as the weekly run: a capture of an article already held is a sighting, not a second story.
         report = dedupe.dedupe_fetched(conn, client, [i for i, _ in window_fetched(conn, now)] + [iid], now)

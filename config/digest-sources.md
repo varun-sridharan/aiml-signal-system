@@ -92,7 +92,7 @@ Sequoia, Index, Accel, Lightspeed and Peak XV; Y Combinator launches.
 
 ## Fetch and dating rules already learned
 
-- **Known blocks:** reuters.com, arstechnica.com and often SAP's newsroom refuse fetchers. Use a
+- **Known blocks:** reuters.com, arstechnica.com, apnews.com (the fetch tool answers 400, added 2026-12-10) and often SAP's newsroom refuse fetchers. Use a
   syndicated copy and anchor to a primary document.
 - **Never guess a URL slug from a headline.** Resolve it by search.
 - **Pages that render no dates in a fetch extract:** microsoft.ai/news, ciodive.com/news,

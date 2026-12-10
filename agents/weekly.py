@@ -6,6 +6,7 @@
     python -m agents.weekly --week 2026-W43 --new-attempt                       # a fresh attempt, 2026-W43-r2, from the Reader
     python -m agents.weekly --week 2026-W43 --reuse-reader 2026-W43             # ...reframing what that attempt's Reader found
     python -m agents.weekly --week 2026-W43 --status                            # every attempt at the week
+    python -m agents.weekly --week 2026-W50 --as-of 2026-12-05T03:01:20Z   # a manual run as of that UTC time (the Reader's window, the brief's date); not with --scheduled
     python -m agents.weekly --scheduled        # the Friday job: runs only in Friday 19:00-19:59 Pacific, once per week, resuming (docs/go-live.md)
 
 Each stage is checkpointed in the `runs` tables (agents/runs.py). A rerun of an attempt loads
@@ -143,15 +144,41 @@ def scheduled(now: datetime, *, connect=None, build_client=None, run=None, out=p
         runs.emit = None
 
 
+RESUMABLE_REJECTIONS = ("408", "409")     # a request timeout and a conflict are the two 4xx a second try can mend
+
+
+def no_resume_reason(error: BaseException) -> str | None:
+    """Why resuming cannot help, when the API rejected the request itself (a 4xx other than 408 and 409): the same request would be rejected
+    the same way. None for everything else."""
+    if isinstance(error, llm.ModelRejected):
+        code = next(iter(re.findall(r"\d{3}", str(error.stop_reason or ""))), "4xx")
+        if code not in RESUMABLE_REJECTIONS:
+            return f"the API rejected the request (HTTP {code}), and a resume would send the same request"
+    return None
+
+
+def parse_as_of(text: str) -> datetime:
+    """`--as-of`: an ISO 8601 time with its zone ("2026-12-05T03:01:20Z" or "+00:00"), as a UTC datetime. A time without a zone is refused."""
+    try:
+        when = datetime.fromisoformat(text.strip().replace("Z", "+00:00").replace("z", "+00:00"))
+    except ValueError:
+        raise ValueError(f"--as-of wants an ISO 8601 UTC time like 2026-12-05T03:01:20Z, not {text!r}") from None
+    if when.tzinfo is None:
+        raise ValueError(f"--as-of needs a zone (end it with Z): {text!r}")
+    return when.astimezone(timezone.utc)
+
+
 def failure_line(week: str, run_id: str, stage: str, error: BaseException) -> str:
     """The text of a final failure: the week, the failed stage, the named reason and the exact resume command. There is no outbound mail
     path in this app (bk-failure-alert), so this is the job's last line in Railway's log."""
     reason = error.reason if isinstance(error, llm.ModelCallError) else type(error).__name__
+    why_not = no_resume_reason(error)
     resume = f".venv/bin/python -m agents.weekly --week {week}"
     if isinstance(error, GateFailed):
         resume = f".venv/bin/python -m agents.weekly --week {week} --new-attempt --reuse-reader {run_id}"
-    return (f"scheduled: {week} FAILED at stage {stage}: {reason} ({str(error)[:200]}). Nobody was emailed. "
-            f"To resume, open the Railway tunnel and run: {resume}")
+    return (f"scheduled: {week} FAILED at stage {stage}: {reason} ({str(error)[:200]}). "
+            + (f"Not resumed: {why_not}. " if why_not else "") + "Nobody was emailed. "
+            f"{'Once the cause is fixed, to' if why_not else 'To'} resume, open the Railway tunnel and run: {resume}")
 
 
 def _failed_stage(connect, run_id: str) -> str:
@@ -231,7 +258,9 @@ def _scheduled(now: datetime, *, connect=None, build_client=None, run=None, out=
     code, error, run_id = attempt()
     if error is None:
         return code
-    if not isinstance(error, (*NOT_RESUMED, GateFailed, SystemExit)):
+    if error is not None and no_resume_reason(error):
+        out(f"scheduled: {week} not resumed: {no_resume_reason(error)}")
+    elif not isinstance(error, (*NOT_RESUMED, GateFailed, SystemExit)):
         ok, why = _may_resume(connect, clock, started)
         if ok:
             out(f"scheduled: {week} will resume once in {RESUME_WAIT_S // 60} minutes")
@@ -832,8 +861,16 @@ def main() -> int:
     parser.add_argument("--new-attempt", action="store_true", help="start the week's next attempt (-r2, -r3...) from the Reader")
     parser.add_argument("--scheduled", action="store_true", help="the Friday job: run only in Friday 19:00-19:59 Pacific, once per week, resuming (docs/go-live.md)")
     parser.add_argument("--reuse-reader", metavar="RUN_ID", help="start a new attempt from this attempt's finished Reader output (no re-fetch)")
+    parser.add_argument("--as-of", metavar="ISO_UTC", help="run as if it were this time, e.g. 2026-12-05T03:01:20Z: the Reader's window and the brief's date (manual runs only)")
     args = parser.parse_args()
     now = datetime.now(timezone.utc)
+    if args.as_of:
+        if args.scheduled:
+            parser.error("--as-of cannot be used with --scheduled: the Friday job runs at the real time")
+        try:
+            now = parse_as_of(args.as_of)
+        except ValueError as e:
+            parser.error(str(e))
     if args.scheduled:
         if args.week or args.status or args.stop_after or args.new_attempt or args.reuse_reader:
             parser.error("--scheduled takes no other option: it works out the week itself")

@@ -16,6 +16,7 @@ and seeded the same way by seed_digest(). It is prose, not a table of 91 domains
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 import re
 from pathlib import Path
 from typing import NamedTuple
@@ -136,6 +137,46 @@ def blocked_domains(path: Path = DIGEST_ROWS_PATH) -> dict:
     """Domains that refuse fetchers, with why. A fetch of one is never attempted (use a syndicated copy)."""
     import json
     return {b["domain"]: b["why"] for b in json.loads(path.read_text(encoding="utf-8")).get("blocked_domains", [])}
+
+
+INACCESSIBLE = re.compile(r"not accessible to our user agent:\s*\[([^\]]*)\]", re.I)
+
+
+def inaccessible_domains(message: str, asked: list[str] | None = None) -> list[str]:
+    """The domains a 400 from the fetch tool names as unreachable, bare (no www), in order. With `asked`, only domains the request itself
+    allowed: an error text cannot add a domain the request never named."""
+    m = INACCESSIBLE.search(message or "")
+    if not m:
+        return []
+    named = [d.strip().strip("'\"").lower() for d in m.group(1).split(",")]
+    allowed = {a.lower() for a in asked} if asked is not None else None
+    out: list[str] = []
+    for d in named:
+        d = d[4:] if d.startswith("www.") else d
+        if d and "." in d and (allowed is None or d in allowed or "www." + d in allowed) and d not in out:
+            out.append(d)
+    return out
+
+
+def learn_blocked(conn, domains: list[str], reason: str, now, request_id: str | None = None) -> None:
+    """Remember domains the fetch tool refused, so no later run asks again. A domain seen again keeps its first_seen."""
+    for d in domains:
+        conn.execute("INSERT INTO fetch_blocked_domains (domain, reason, request_id, first_seen, last_seen) VALUES (%s, %s, %s, %s, %s) "
+                     "ON CONFLICT (domain) DO UPDATE SET last_seen = EXCLUDED.last_seen, reason = EXCLUDED.reason, request_id = EXCLUDED.request_id",
+                     (d, reason[:300], request_id, now, now))
+
+
+LEARNED_BLOCK_DAYS = 30      # a learned block lapses unless the fetch tool refuses the domain again: a policy that changes is not remembered for ever
+
+
+def all_blocked(conn=None, now=None) -> dict:
+    """The curated blocklist plus the domains the fetch tool refused in the last LEARNED_BLOCK_DAYS days (domain -> why)."""
+    blocked = blocked_domains()
+    if conn is not None:
+        for domain, reason in conn.execute("SELECT domain, reason FROM fetch_blocked_domains WHERE last_seen > %s - make_interval(days => %s)",
+                                         (now or datetime.now(timezone.utc), LEARNED_BLOCK_DAYS)).fetchall():
+            blocked.setdefault(domain, f"the fetch tool could not reach it: {reason}")
+    return blocked
 
 
 def is_blocked(domain: str, blocked: dict | None = None) -> bool:

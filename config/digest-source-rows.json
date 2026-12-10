@@ -8,6 +8,10 @@
   {
    "domain": "arstechnica.com",
    "why": "refuses fetchers; use a syndicated copy and anchor to a primary document"
+  },
+  {
+   "domain": "apnews.com",
+   "why": "the fetch tool answers 400 \"not accessible to our user agent\" (Run 11, req_011ChhqNSL8rAd27Qg7U3Gj1, 2026-12-04); use a syndicated copy and anchor to a primary document"
   }
  ],
  "sources": [

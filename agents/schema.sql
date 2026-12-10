@@ -550,3 +550,14 @@ END $$;
 CREATE OR REPLACE TRIGGER dedup_decisions_guard
     BEFORE UPDATE OR DELETE ON dedup_decisions
     FOR EACH ROW EXECUTE FUNCTION dedup_decisions_guard();
+
+-- Domains the fetch tool itself said it cannot reach ("The following domains are not accessible to our user agent: [...]", an HTTP 400),
+-- learned from a refused fetch so that no later run pays for another try. Evidence the Reader writes; config/digest-source-rows.json
+-- `blocked_domains` stays the list a person curates (a deployed job cannot edit a committed file).
+CREATE TABLE IF NOT EXISTS fetch_blocked_domains (
+    domain     text        PRIMARY KEY,
+    reason     text        NOT NULL,
+    request_id text,
+    first_seen timestamptz NOT NULL,
+    last_seen  timestamptz NOT NULL
+);
