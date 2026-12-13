@@ -33,7 +33,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from jinja2 import ChoiceLoader, FileSystemLoader
 
-from agents import briefs, budget, capture, digest, llm, pages, reach, reader, review, revisions
+from agents import briefs, budget, capture, digest, last_run, llm, pages, reach, reader, review, revisions
 from scripts.plan_format import check, load_plan, load_roadmap
 
 # WHAT: the repository root is the static root, and that is load-bearing.
@@ -135,6 +135,8 @@ def health() -> JSONResponse:
     # WHAT: the newest published edition's week and the time it was published (Run 6, Step B), so the Friday job can be checked from outside.
     # CONCEPT: null when there is none or the database does not answer; the answer is cached with the ledger's, so the page costs no query per hit.
     body["last_edition"] = _last_edition()
+    # WHAT: what the newest run did (Run 13): published, failed at a stage with a short named reason, or running. A failed Friday shows here, not only in Railway's log.
+    body["last_run"] = _last_run()
     return JSONResponse(body)
 
 
@@ -163,6 +165,22 @@ def _last_edition():
             value = None
         _edition_cache.update(at=now, value=value)
     return _edition_cache["value"]
+
+
+_run_cache = {"at": None, "value": None}
+
+
+def _last_run():
+    now = time.monotonic()
+    if _run_cache["at"] is None or now - _run_cache["at"] > _LEDGER_TTL_S:
+        value = None
+        try:
+            with _connect() as conn:
+                value = last_run.latest(conn)
+        except Exception:                      # a database that does not answer is a null, never a failed health check
+            value = None
+        _run_cache.update(at=now, value=value)
+    return _run_cache["value"]
 
 
 def _ledger_ok() -> bool:

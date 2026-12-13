@@ -18,6 +18,8 @@ What you do, in order. Nothing here has been done for you: the repository only h
 
 `/health` shows the result from outside: `"last_edition": {"week": "2026-W45", "published_at": "2026-10-31T02:41:07Z"}` for the first Friday. Until then it shows Edition 02, `2026-W44`.
 
+`/health` also carries `last_run` (Run 13), what the newest run did: `{"week": "2026-W50", "attempt": "2026-W50", "status": "failed", "stage": "reader", "reason": "ModelRejected (HTTP 400)", "at": "2026-12-05T03:02:25Z"}`. `status` is `published`, `failed` or `running`; `reason` is only the exception's type name and, for a rejected request, its HTTP status, never a message, so a failed Friday is visible from outside without Railway's log. It is `null` when the database does not answer.
+
 ## Steps in Railway
 
 1. **Create the service.** In the project that holds the web service and Postgres: New, then Service from the same GitHub repository, branch `main`. Name it `weekly-edition`.
