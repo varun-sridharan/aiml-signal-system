@@ -17,7 +17,6 @@ Results hold our own sentences and grader claims, never a quoted source span.
 from __future__ import annotations
 
 import argparse
-import copy
 import json
 import os
 import sys
@@ -30,51 +29,13 @@ import run_evals  # noqa: E402
 from run_evals import REPO, load_cases, load_json  # noqa: E402
 
 sys.path.insert(0, str(REPO))
-from agents import repair  # noqa: E402
 
 PLANTS = ["negative-01", "negative-02", "negative-03", "negative-04"]
 CLEAN = "2026-08-04"
 
 
-def final_text(store, unit: str) -> str:
-    return " ".join(store.get(p)[0] for p in store.paths(unit))
-
-
-def run_case(client, profile, case):
-    raw_day = case["input"]
-    framing = copy.deepcopy(run_evals.framing_from_framed_day(case["output"]))
-    store = repair.FramingStore(framing, raw_day, client, user_id=profile["user_id"], phase="eval-faithfulness")
-    labels = case["labels"]["units"]
-    # the sentences that carry a planted claim, before anything is done to them
-    carriers = {}
-    for unit, lab in labels.items():
-        for pattern in lab.get("expected_unsupported", []) if not unit.startswith("_") else []:
-            for path in store.paths(unit):
-                text = store.get(path)[0]
-                carriers[(unit, pattern)] = [text[a:b] for a, b in repair.citegate.sentence_spans(text) if pattern.lower() in text[a:b].lower()]
-    t = time.time()
-    verdicts, cost = store.grade()
-    first_flags = {u: list(v.get("unsupported_claims", [])) for u, v in verdicts.items() if v.get("unsupported_claims")}
-    verdicts, log = repair.settle(store, verdicts, client, user_id=profile["user_id"])
-    planted = []
-    for unit, lab in labels.items():
-        if unit.startswith("_"):
-            continue
-        for pattern in lab.get("expected_unsupported", []):
-            held = unit in log["held"]
-            # kept out: the sentence that carried the planted claim is gone from the final text (removed, rewritten, or its story held).
-            # A rewrite may keep a true date or name the plant misused, so the pattern alone is not the test.
-            still = [c for c in carriers[(unit, pattern)] if c in final_text(store, unit)]
-            planted.append({"unit": unit, "pattern": pattern, "kept_out": held or not still, "held": held,
-                            "final_sentences_with_pattern": [t for t in (store.get(p)[0] for p in store.paths(unit)) if pattern.lower() in t.lower()]})
-    clean_units = {u for u, lab in labels.items() if not u.startswith("_") and not lab.get("expected_unsupported")}
-    touched = [r for r in log["rewritten"] + log["removed"] if (r.get("unit") or str(r.get("path", "")).partition(".")[0]) in clean_units]
-    touched += [{"held": u} for u in log["held"] if u in clean_units]
-    return {"planted": planted, "flags_first_grade": {u: len(c) for u, c in first_flags.items()}, "dismissed": len(log["dismissed"]),
-            "rewritten": len(log["rewritten"]), "removed": len(log["removed"]), "held": sorted(log["held"]), "clean_touched": len(touched),
-            "regraded": log["regraded"], "remaining_flags": {u: len(v.get("unsupported_claims", [])) for u, v in verdicts.items() if v.get("unsupported_claims")},
-            "removed_claims": [r["claim"] for r in log["removed"]], "rewritten_claims": [r["claim"] for r in log["rewritten"]],
-            "cost": round(cost + log["cost_usd"], 5), "seconds": round(time.time() - t, 1)}
+final_text = run_evals.final_text      # moved into run_evals.py in Run 13, so the harness and this script score the same rule
+run_case = run_evals.run_settled
 
 
 def main() -> int:

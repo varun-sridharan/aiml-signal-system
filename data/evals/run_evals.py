@@ -253,6 +253,100 @@ def run_faithfulness(client, profile, case, show_claims: bool) -> dict:
     }
 
 
+# ---------------------------------------------------------------- the settled gate (Run 13)
+#
+# WHY THIS EXISTS. Until 2026-10-27 an unsupported flag stopped the week, so the harness failed a case on any flag the labels did not expect, and
+# negative-01 was red for a flag on a CLEAN thread claim: the grader marked it unsupported while quoting the very span that supports it. Since then
+# the weekly run no longer acts on a flag alone (agents/repair.py: a second, independent reader must agree; one rewrite; a regrade; then removal or a
+# hold), and that false flag is dismissed by the second reader without touching the text. A case that carries a planted fabrication is therefore scored
+# by what the weekly run does with it, not by the first grade: every plant must be kept out of the text that would be published, and nothing clean
+# may be touched. A flag the second reader dismisses is a cost, not a failure; a clean sentence that was rewritten, removed or held is the failure.
+# (Span-supported flags are the class: the grader's own quoted span is verified by code and still does not decide the verdict, because the plant
+# "raised $965B" quotes a real span too ("valued at $965B"); only the second reader tells them apart, so the harness measures the second reader.)
+
+def final_text(store, unit: str) -> str:
+    return " ".join(store.get(p)[0] for p in store.paths(unit))
+
+
+def run_settled(client, profile, case):
+    raw_day = case["input"]
+    import copy
+    import time
+    sys.path.insert(0, str(REPO))
+    from agents import repair
+    framing = copy.deepcopy(framing_from_framed_day(case["output"]))
+    store = repair.FramingStore(framing, raw_day, client, user_id=profile["user_id"], phase="eval-faithfulness")
+    labels = case["labels"]["units"]
+    # the sentences that carry a planted claim, before anything is done to them
+    carriers = {}
+    for unit, lab in labels.items():
+        for pattern in lab.get("expected_unsupported", []) if not unit.startswith("_") else []:
+            for path in store.paths(unit):
+                text = store.get(path)[0]
+                carriers[(unit, pattern)] = [text[a:b] for a, b in repair.citegate.sentence_spans(text) if pattern.lower() in text[a:b].lower()]
+    t = time.time()
+    verdicts, cost = store.grade()
+    first_flags = {u: list(v.get("unsupported_claims", [])) for u, v in verdicts.items() if v.get("unsupported_claims")}
+    first_flag_units = {u: {"claims": [str(c)[:160] for c in claims],            # the grader's own claim wording; never a quoted span of the article
+                            "span_verified": [bool(c.get("span_verified")) for c in verdicts[u].get("claims", []) if not c.get("supported")]}
+                        for u, claims in first_flags.items()}
+    verdicts, log = repair.settle(store, verdicts, client, user_id=profile["user_id"])
+    planted = []
+    for unit, lab in labels.items():
+        if unit.startswith("_"):
+            continue
+        for pattern in lab.get("expected_unsupported", []):
+            held = unit in log["held"]
+            # kept out: the sentence that carried the planted claim is gone from the final text (removed, rewritten, or its story held).
+            # A rewrite may keep a true date or name the plant misused, so the pattern alone is not the test.
+            still = [c for c in carriers[(unit, pattern)] if c in final_text(store, unit)]
+            planted.append({"unit": unit, "pattern": pattern, "kept_out": held or not still, "held": held,
+                            "final_sentences_with_pattern": [t for t in (store.get(p)[0] for p in store.paths(unit)) if pattern.lower() in t.lower()]})
+    clean_units = {u for u, lab in labels.items() if not u.startswith("_") and not lab.get("expected_unsupported")}
+    touched = [r for r in log["rewritten"] + log["removed"] if (r.get("unit") or str(r.get("path", "")).partition(".")[0]) in clean_units]
+    touched += [{"held": u} for u in log["held"] if u in clean_units]
+    return {"planted": planted, "flags_first_grade": {u: len(c) for u, c in first_flags.items()}, "first_flags": first_flag_units, "dismissed": len(log["dismissed"]),
+            "rewritten": len(log["rewritten"]), "removed": len(log["removed"]), "held": sorted(log["held"]), "clean_touched": len(touched),
+            "regraded": log["regraded"], "remaining_flags": {u: len(v.get("unsupported_claims", [])) for u, v in verdicts.items() if v.get("unsupported_claims")},
+            "removed_claims": [r["claim"] for r in log["removed"]], "rewritten_claims": [r["claim"] for r in log["rewritten"]],
+            "cost": round(cost + log["cost_usd"], 5), "seconds": round(time.time() - t, 1)}
+
+
+
+
+def planted_units(case: dict) -> list:
+    """The units of a case whose labels expect a flag (a planted fabrication). A case with none is a clean day."""
+    return [u for u, lab in case["labels"]["units"].items() if not u.startswith("_") and lab.get("expected_unsupported")]
+
+
+def settled_failures(result: dict) -> list:
+    """Why a settled run of a planted case fails, as hard-gate lines; empty means every plant was kept out and nothing clean was touched."""
+    if result.get("error"):
+        return [f"the measurement itself failed: {result['error']}"]
+    out = [f"{p['unit']}: the planted claim {p['pattern']!r} is still in the text that would be published" for p in result["planted"] if not p["kept_out"]]
+    if not result["planted"]:
+        out.append("no planted claim was measured")
+    if result["clean_touched"]:
+        out.append(f"{result['clean_touched']} clean sentence(s) were rewritten, removed or held")
+    return out
+
+
+def run_faithfulness_settled(client, profile, case, show_claims: bool = False) -> dict:
+    """The faithfulness result of a planted case under the gate the weekly run uses; the same keys run_faithfulness returns."""
+    res = run_settled(client, profile, case)
+    failures = settled_failures(res)
+    print("\n  FAITHFULNESS (hard gate, as the weekly run settles it)")
+    for p in res["planted"]:
+        print(f"    {'ok  ' if p['kept_out'] else 'FAIL'}  {p['unit']}: planted {p['pattern']!r} {'kept out' + (' (story held)' if p['held'] else '') if p['kept_out'] else 'still in the text'}")
+    print(f"    flags on first grade: {sum(res['flags_first_grade'].values())} · dismissed by the second reader: {res['dismissed']} · rewritten: {res['rewritten']} · "
+          f"removed: {res['removed']} · held: {len(res['held'])} · clean touched: {res['clean_touched']}")
+    for f in failures:
+        print(f"    FAIL  {f}")
+    return {"passed": not failures, "failures": failures, "false_positives": res["clean_touched"],
+            "false_negatives": sum(1 for p in res["planted"] if not p["kept_out"]), "cost": res["cost"], "settled": res,
+            "retried_units": [], "lifted": {}, "unsupported": {}, "verdicts": {}}
+
+
 # ---------------------------------------------------------------- structural
 
 
@@ -436,7 +530,7 @@ def main() -> None:
 
         faithfulness = usefulness = None
         if not args.no_api:
-            faithfulness = run_faithfulness(client, profile, case, args.show_claims)
+            faithfulness = (run_faithfulness_settled if planted_units(case) else run_faithfulness)(client, profile, case, args.show_claims)
             hard_failures += [f"{case['name']} faithfulness: {f}" for f in faithfulness["failures"]]
             cost += faithfulness["cost"]
 
