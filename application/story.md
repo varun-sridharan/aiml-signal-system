@@ -22,6 +22,7 @@ committed, as `application/media/story.mp4`, and tagged `story-m<n>`.
 | Version | Tag | Covers | Status |
 |---|---|---|---|
 | v0 | — | Parts 1 and 2 | Draft, not yet approved |
+| v1 | `story-m1` | Parts 1 and 2, and the M1 chapter | **Draft, awaiting Varun** (script only; the video is not re-exported) |
 
 ---
 
@@ -125,7 +126,30 @@ the plan.
 
 ### Chapter M1 · Reading and writing, hosted
 
-*Written when M1 completes.*
+**Status: draft written 2026-12-13, awaiting Varun's approval. The video has not been re-exported and the Product page is unchanged.** Facts are from
+`plan/plan.md` and its decision log as of 2026-12-13: nine editions published (the first Friday run was 2026-10-30), twenty-eight sources read, one
+failure and its fix. If M1 closes with anything different, change this chapter first.
+
+#### Scene 2.2 (as it will read once M1 is approved) · Milestone 1 · Reading and writing, hosted
+
+**Narration.** Milestone one is built, and it runs every Friday evening on its own. A Reader looks
+through twenty-eight sources, drops the duplicates, and reads the few stories that matter to one
+reader. A writer drafts the week's edition. Then code checks every fact against the page it came
+from. A sentence that cannot be traced gets a second look, one rewrite, and if it still fails, it
+is cut. If too few stories survive, nothing is published. Nine editions are out, each at a public
+address, and a published edition is never edited: a correction goes on its own record, with its
+date. It did not all go to plan. One link the system could not open stopped an edition, and nobody
+knew for six days. Now one bad link costs one story, and the health page says when a Friday fails.
+
+**On screen.** The weekly loop as a line: *Read, Write, Check, Publish*. A published edition opens
+beside it. Then a failed run turns red on the health page, and one story drops out while the other
+six go on.
+
+**End state, on screen.** *The Reader and the writer run in the cloud, both gated, producing the
+weekly brief at a public address. Every Friday, on its own.*
+
+**Learned.** A gate that stops the whole week over one sentence stops too much: it now stops the
+sentence, or the one story, never the week. A failure that only shows in a log is not seen.
 
 ### Chapter M2 · Two voices, one ledger
 

@@ -154,7 +154,7 @@ A non-numeric fact parked in `interpretation`, where the numeric detector cannot
 - **Size:** M
 - **Origin:** Sep-16-2026 — unlocked by the pivot
 
-The usefulness score has been reported and never gated because there was nothing to calibrate it against. Thumbs-up and thumbs-down on the Weekly Digest tab is the first real label. Until the rubric agrees with the thumbs, it stays soft.
+The usefulness score has been reported and never gated because there was nothing to calibrate it against. Thumbs-up and thumbs-down on the Weekly Digest tab is the first real label. Until the rubric agrees with the thumbs, it stays soft. **Also here since 2026-12-13:** the style row's usefulness judge and its before-and-after golden run, which need the same thumbs to be calibrated against (they were moved out of M1's style row so it could close; Varun may reverse that).
 
 ### bk-miss-vs-notyet · Distinguish *not yet* from *never* for predictions
 
@@ -257,7 +257,7 @@ Closed Nov-08-2026 in `50ec01d`. `composer.compose_with_revision` (the default `
 - **Size:** S
 - **Origin:** Nov-08-2026 — Run 10, step 3e: a final failure should reach Varun by email, and this app has no outbound mail path
 
-The scheduled job now ends a final failure with one log line carrying the week, the failed stage, the named reason and the exact resume command (`weekly.failure_line`), and Railway's log is the only place it appears. Nobody is emailed. A sender needs a decision first: which provider, where its key lives (a Railway variable, which this repo does not set), and whether the alert may also carry the stage line's first 500 characters of the model's reply. Once it exists, `weekly._scheduled` calls it where it now writes `failure_line`, and `tests/test_resilience.py` gets a test that the message is sent once and never on success.
+The scheduled job now ends a final failure with one log line carrying the week, the failed stage, the named reason and the exact resume command (`weekly.failure_line`), and Railway's log is the only place the line appears, and since 2026-12-13 `/health` also carries `last_run` (week, attempt, status, failed stage, a short named reason, when), which is the free half of this item. Nobody is emailed. A sender needs a decision first: which provider, where its key lives (a Railway variable, which this repo does not set), and whether the alert may also carry the stage line's first 500 characters of the model's reply. Once it exists, `weekly._scheduled` calls it where it now writes `failure_line`, and `tests/test_resilience.py` gets a test that the message is sent once and never on success.
 
 ## Product feature backlog
 
