@@ -294,6 +294,7 @@
     <h1>Weekly Digest</h1>
     <span class="editionline">{% if digest.number %}EDITION {{ digest.number }}{% endif %}{% if digest.number and digest.range_line %} &middot; {% endif %}{{ digest.range_line }}</span>
   </div>
+  {%- if digest.edition_notice %}<p class="corrected edition-notice" role="note">{{ digest.edition_notice }}</p>{% endif %}
   {%- if notice and not notice_item %}<div class="notice {{ 'good' if notice.good else '' }}" role="status">{{ notice.text }}</div>{% endif %}
 
   <div role="tablist" aria-label="Edition sections" class="tabs">

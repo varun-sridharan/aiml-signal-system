@@ -286,6 +286,8 @@ def edition_view(brief_id: str, body: dict, published_at, number: int | None) ->
     for field, section in (("thread.lines", "thread"), ("learning.headline", "learning"), ("stories.title", "stories")):
         if corrections.get(field) and isinstance(view.get(section), dict):
             view[section]["correction"] = _text(corrections[field], "correction")      # when and why a headline was corrected, never the old text
+    if corrections.get("edition.notice"):
+        view["edition_notice"] = _text(corrections["edition.notice"], "notice")      # a correction about the edition as a whole (Run 12), shown under the title
     view["leaders"] = _leaders(edition)
     view["sections"] = [k for k in ("thread", "learning", "stories", "leaders") if view.get(k)]
     labels = {"thread": "THE WEEK IN ONE THREAD", "learning": "LEARNING FOR THE WEEK", "stories": "THIS WEEK'S STORIES",

@@ -73,6 +73,29 @@ MAX_FETCHES_PER_COMPANY = rank.MAX_FETCHES_PER_COMPANY   # one company, whatever
 # fetches answered 'too_many_requests'; spacing them is cheaper than retrying them.
 FETCH_PAUSE_SECONDS = 3.0
 WINDOW = timedelta(days=8)  # a weekly run looks back a week plus a day of slack
+# The window's other edge (Run 12). A run at `now` cannot have seen a story dated after `now`; a backfill (`--as-of`) reads today's feeds, so before
+# this bound it stamped today's stories with the as-of time (Edition 08 carried five stories dated 3-5 days after its label). SKEW is the slack for
+# clock and timezone error: a feed or page date up to this far ahead of `now` still counts as on time. Three hours covers a publisher's clock that
+# runs ahead and a UTC date stamped in a zone a few hours east; more would let a backfill take a story that was not out yet, and the page dates
+# the Reader trusts are date-only (read as 00:00 UTC), which are never ahead of a run later the same UTC day.
+SKEW = timedelta(hours=3)
+# A run whose `now` is more than this before the real clock is a backfill. A live run's `now` is within seconds of the clock; an hour is well
+# clear of that and of any scheduling delay, and well short of the day a person's backfill is set back.
+BACKFILL_AFTER = timedelta(hours=1)
+
+
+def real_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def is_backfill(now: datetime) -> bool:
+    """Whether `now` is a past time (`--as-of`) rather than the real one."""
+    return real_now() - now > BACKFILL_AFTER
+
+
+def after_as_of(when: datetime | None, now: datetime) -> bool:
+    """Whether a date is later than `now` by more than the slack."""
+    return when is not None and when - now > SKEW
 
 
 def window_label(start: datetime, end: datetime) -> str:
@@ -207,14 +230,18 @@ class Stats:
     rejected: int = 0         # fetches the API rejected (a 4xx): the item is failed and the Reader goes on (Run 11)
     left_for_later: int = 0   # relevant and not fetched this run: over the per-run or per-domain cap
     dated_out: int = 0        # fetched, and the page's own date put it outside the window
+    after_as_of: int = 0      # candidates whose feed date is after this run's time (Run 12): recorded in discoveries, not kept
+    pages_after_as_of: int = 0   # fetched, and the page's own date is after this run's time: skipped
+    undated_skipped: int = 0  # backfill only: a new item with no feed date and no page date, so nothing shows it existed by the run's time
     merged: int = 0           # fetched, and the deduplication gate folded it into another item (agents/dedupe.py)
     already_published: int = 0   # fetched inside the window but already in a published edition, so not offered again
     judged: int = 0           # pairs the gate's model judged (layer 4)
     dedup_cost_usd: float = 0.0
     fetch_cost_usd: float = 0.0
+    _undated: set = field(default_factory=set, repr=False)   # ids of new items kept this run with no feed date (not recorded)
 
     def as_dict(self) -> dict:
-        d = dict(self.__dict__)
+        d = {k: v for k, v in self.__dict__.items() if not k.startswith("_")}
         d["feed_errors"] = self.feed_errors[:10]
         d["refused"] = self.refused[:20]
         return d
@@ -487,6 +514,11 @@ def build_items(conn, candidates: list[Candidate], now: datetime, stats: Stats, 
             items.record_discovery(conn, c.url, c.title, domain, c.feed.id, score, topics, c.points, "out_of_window", now)
             stats.out_of_window += 1
             continue
+        if after_as_of(c.published, now):
+            # A run at `now` cannot have seen it (Run 12). Live runs hit this only for a feed that dates ahead of the clock.
+            items.record_discovery(conn, c.url, c.title, domain, c.feed.id, score, topics, c.points, "after_as_of", now)
+            stats.after_as_of += 1
+            continue
         if score == 0 and not rank.worth_keeping(c.title, domain, sources.tier_of(conn, domain)):
             # Matches none of the profile's terms and is nobody's own launch either. (Before 2026-11-22 this dropped every zero-score
             # candidate, so OpenAI's MedChemBench and Anthropic's IPO post were discovered and thrown away unseen.) Since 2026-11-23 the drop
@@ -500,6 +532,8 @@ def build_items(conn, candidates: list[Candidate], now: datetime, stats: Stats, 
             items.record_hn_points(conn, iid, c.points)
         stats.new_items += created
         stats.known_items += not created
+        if created and c.published is None:
+            stats._undated.add(iid)
         # The publisher's own page is the item's primary provenance (upsert recorded it). An
         # aggregator that pointed at the page is a second source, never the item's author.
         if c.seen_url and items.add_provenance(conn, iid, c.seen_url, now,
@@ -666,6 +700,19 @@ def fetch_and_store(conn, client, item_id, url: str, now: datetime, stats: Stats
                 sources.learn_blocked(conn, list(got.unreachable), got.error.split(":", 1)[1].strip(), now, got.request_id)
         return False
     dated = page_date(got.text) if enforce_window else None
+    if after_as_of(dated, now):
+        items.mark(conn, item_id, "discovered")
+        items.mark(conn, item_id, "skipped", error=f"its own page is dated {dated:%Y-%m-%d}: after this run's time")
+        stats.pages_after_as_of += 1
+        stats.refused.append({"item": str(item_id), "domain": sources.domain_of(url), "why": f"its own page is dated {dated:%Y-%m-%d}, after this run's time ({now:%Y-%m-%d})"})
+        return False
+    if enforce_window and dated is None and item_id in stats._undated and is_backfill(now):
+        # Nothing shows this item existed by `now`: no feed date, no page date, and it is new this run. A live run keeps it (it is being seen now).
+        items.mark(conn, item_id, "discovered")
+        items.mark(conn, item_id, "skipped", error="no date on its feed entry or its page, and this run is a backfill: nothing shows it existed by then")
+        stats.undated_skipped += 1
+        stats.refused.append({"item": str(item_id), "domain": sources.domain_of(url), "why": "no date on its feed entry or its page, and this run is a backfill"})
+        return False
     if dated is not None and now - dated > WINDOW:
         items.mark(conn, item_id, "discovered")    # a retried item is 'failed', which may not go straight to 'skipped'
         items.mark(conn, item_id, "skipped", error=f"its own page is dated {dated:%Y-%m-%d}: outside the window")
@@ -759,6 +806,8 @@ def run(conn, client, now: datetime, *, fetch=None, limit: int = MAX_FETCHES_PER
     in_window = [(i, e) for i, e in window_fetched(conn, now) if i not in folded]
     fetched = [(i, e) for i, e in in_window if str(i) not in published]
     stats.already_published = len(in_window) - len(fetched)
+    if stats.after_as_of:
+        stats.refused.insert(0, {"item": "", "domain": "feeds", "why": f"{stats.after_as_of} candidate(s) dated after this run's time ({now:%Y-%m-%d}) were not kept"})
     return {
         "items": [str(i) for i, _ in fetched],
         "excerpts": [str(e) for _, e in fetched],

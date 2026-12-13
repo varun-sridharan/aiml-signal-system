@@ -321,6 +321,16 @@ CREATE TABLE IF NOT EXISTS discoveries (
     last_seen   timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS discoveries_last_seen_idx ON discoveries (last_seen);
+-- 'after_as_of' (Run 12): a candidate dated after the run's time. The CHECK above was first written without it, so widen it once.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'discoveries_outcome_check'
+                   AND conrelid = 'discoveries'::regclass AND pg_get_constraintdef(oid) LIKE '%after_as_of%') THEN
+        ALTER TABLE discoveries DROP CONSTRAINT IF EXISTS discoveries_outcome_check;
+        ALTER TABLE discoveries ADD CONSTRAINT discoveries_outcome_check
+            CHECK (outcome IN ('kept', 'irrelevant', 'out_of_window', 'after_as_of'));
+    END IF;
+END $$;
 
 -- An item whose text has aged out of the excerpt store is 'expired': it keeps its identity and
 -- provenance, and its excerpt pointer is cleared. The CHECK above was first written without
@@ -480,6 +490,25 @@ BEGIN
                                 = jsonb_array_length(jsonb_path_query_array(gate_verdict, '$.claims[*] ? (@.supported == true && @.span_verified == true)'))
                             AND jsonb_typeof(gate_verdict -> 'unsupported_claims') = 'array'
                             AND jsonb_array_length(gate_verdict -> 'unsupported_claims') = 0, false));
+    END IF;
+END $$;
+
+-- 'edition.notice' (Run 12): a line about the edition as a whole, at most 200 characters, whose verdict is a code check, not a grader's. The field CHECK
+-- of the first version listed three headlines only, so widen it once, and add the notice's own checks.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'edition_revisions_field_check'
+                   AND conrelid = 'edition_revisions'::regclass AND pg_get_constraintdef(oid) LIKE '%edition.notice%') THEN
+        ALTER TABLE edition_revisions DROP CONSTRAINT IF EXISTS edition_revisions_field_check;
+        ALTER TABLE edition_revisions ADD CONSTRAINT edition_revisions_field_check
+            CHECK (field IN ('thread.lines', 'learning.headline', 'stories.title', 'edition.notice'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'edition_revisions_notice_checked'
+                   AND conrelid = 'edition_revisions'::regclass) THEN
+        ALTER TABLE edition_revisions ADD CONSTRAINT edition_revisions_notice_checked
+            CHECK (field <> 'edition.notice'
+                   OR COALESCE(jsonb_typeof(new_value) = 'string' AND char_length(new_value #>> '{}') BETWEEN 1 AND 200
+                               AND gate_verdict ->> 'kind' = 'code_check', false));
     END IF;
 END $$;
 

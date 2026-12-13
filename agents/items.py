@@ -69,7 +69,10 @@ def record_discovery(conn, url: str, title: str, domain: str, feed: str, score: 
         "INSERT INTO discoveries (url, title, domain, feed, score, terms, hn_points, outcome, first_seen, last_seen) "
         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
         "ON CONFLICT (url) DO UPDATE SET title = EXCLUDED.title, feed = EXCLUDED.feed, score = EXCLUDED.score, terms = EXCLUDED.terms, "
-        "hn_points = GREATEST(discoveries.hn_points, EXCLUDED.hn_points), outcome = EXCLUDED.outcome, last_seen = EXCLUDED.last_seen",
+        "hn_points = GREATEST(discoveries.hn_points, EXCLUDED.hn_points), "
+        # a backfill that meets a URL a live run kept must not turn it into 'after_as_of' (Run 12), nor pull its last_seen back into the past
+        "outcome = CASE WHEN discoveries.outcome = 'kept' AND EXCLUDED.outcome = 'after_as_of' THEN discoveries.outcome ELSE EXCLUDED.outcome END, "
+        "last_seen = GREATEST(discoveries.last_seen, EXCLUDED.last_seen)",
         (excerpts.canonicalise(url), title[:500], domain, feed, score, terms, max(0, int(hn_points)), outcome, now, now))
 
 
