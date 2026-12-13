@@ -190,7 +190,22 @@ FEEDS = [
     # reporting a launch (rank.significance). VentureBeat's AI feed is NOT here: both its feed and its category page answered 429 from a Vercel
     # security checkpoint on 2026-11-23, so no address could be read; see debrief 21.
     Feed("techcrunch-ai", "techcrunch-ai", "techcrunch.com", "https://techcrunch.com/category/artificial-intelligence/feed/", "rss"),
+    # Added 2026-12-12 (Run 13, the discovery gaps the Plan row lists): Ai2's feed is advertised by its own blog page, was read once, and is dated; a
+    # trimmed copy (titles, links and dates only) is in tests/fixtures/feeds-2026-12-12. Hugging Face's blog feed (huggingface.co/blog/feed.xml) is
+    # advertised and dated too, and is NOT added: it is 277 KB and 900-odd posts that mix the company's with the community's, and its domain already
+    # belongs to the tier-A Hugging Face Papers source, so a community post would be read as a primary one.
+    Feed("ai2", "ai2", "allenai.org", "https://allenai.org/rss.xml", "rss"),
 ]
+# NOT discoverable, probed 2026-12-12 with reader.http_get (a plain request, no model call), and why:
+#   Gemini API changelog, ai.google.dev/gemini-api/docs/changelog: HTTP 200, one page of dated entries; it advertises no feed (its ".xml" twin
+#     is the same page as markdown), and an entry has no address of its own, only the page's, while an item's identity is its address.
+#   OpenAI research, openai.com/research: HTTP 308 to /research/index/, which answers 200 but lists posts with no feed advertised and no <time>
+#     dates in the markup; the posts that matter are in the /news feed above. (Earlier runs saw 403 from fetchers; today it is a redirect and a bare page.)
+#   xAI, x.ai/news and x.ai: HTTP 403.  Z.ai, z.ai/blog: HTTP 404.  Moonshot, moonshotai.github.io: HTTP 200, a one-screen landing page, no posts.
+#   Qwen, qwenlm.github.io/blog: HTTP 200, no feed advertised, no <time> dates.  DeepSeek, api-docs.deepseek.com/updates: HTTP 200, release notes
+#     on one page with no feed advertised.  The Batch, deeplearning.ai/the-batch: HTTP 308 to a page that advertises no feed.
+#   Cohere cohere.com/blog, Perplexity perplexity.ai/hub, AI21 ai21.com/blog, Meta AI ai.meta.com/blog, Databricks databricks.com/blog: HTTP 200, no
+#     feed advertised and no <time> dates (Meta AI is read through its index row above).
 # Left out of that batch, and why. Oracle: oracle.com/news is server-rendered but lists three releases with the label "Read the release" for
 # a title and no date (the date is only in the address), so the relevance filter would score a button label; it needs a parser of its own,
 # and Oracle publishes no feed that its page advertises. claude.com/resources/articles (the second index) carries the same launches plus

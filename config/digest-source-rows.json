@@ -136,7 +136,9 @@
   {
    "name": "Ai2",
    "tier": "A",
-   "section": "Frontier labs"
+   "section": "Frontier labs",
+   "domain": "allenai.org",
+   "note": "the Allen Institute for AI's own blog: the models, data and papers it releases (its feed is advertised by the page)"
   },
   {
    "name": "Z.ai",

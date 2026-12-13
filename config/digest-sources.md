@@ -71,6 +71,9 @@ This is the "91 tiered domains" the plan refers to: a prose catalogue, not a tab
   4.6 MB with every post's full text); Microsoft Tech Community, techcommunity.microsoft.com, its Entra board (the board page links its RSS feed through a short link, which
   redirects to a feed that carries the missed Entra post). Not added: the Cosmos DB updates page, an updates list on one page whose
   address is a fragment, so its entries cannot be separate items (the item store drops the fragment on purpose).
+- Read on 2026-12-12 (Run 13, the Reader's discovery gaps; each address fetched once and read): Ai2, allenai.org/rss.xml (advertised by its
+  blog page; 25 dated posts); Hugging Face's blog feed is advertised and dated but is not read: it mixes the company's posts with community
+  posts, and its address already belongs to the tier-A Hugging Face Papers source.
 - Other vendor newsrooms: Oracle, Microsoft Copilot / Azure AI,
   Salesforce Agentforce, ServiceNow, Snowflake, Databricks, UiPath, Sierra, Glean, Palantir, Decagon,
   Harvey.
