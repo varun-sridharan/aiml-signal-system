@@ -36,7 +36,7 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 try:
-    from . import briefs, budget, composer, composer_cited, counts, excerpts, framer, gates, items, llm, rank, reader, repair, runs, style_check
+    from . import briefs, budget, composer, composer_cited, counts, excerpts, framer, gates, items, leakage, llm, rank, reader, repair, runs, style_check
 except ImportError:  # pragma: no cover
     import briefs
     import budget
@@ -47,6 +47,7 @@ except ImportError:  # pragma: no cover
     import framer
     import gates
     import items
+    import leakage
     import llm
     import rank
     import reader
@@ -700,6 +701,8 @@ def claims_gates(conn, client, week: str, art: dict, attempt: int, now: datetime
         warnings += [f"coverage — {f}" for f in composer.coverage_failures(kept)]
         warnings += composer.fact_floor_failures(kept) + [f for f in composer.slot_failures(kept, kept_ids) if not f.startswith("stories: ids")]
         warnings += [f"style — {f}" for f in style_check.edition_style_failures(kept)]
+        hard += leakage.gate_failures(kept)                       # a line of a real style source in the brief fails it (Run 13), unlike the style rules, which are repaired
+        warnings += leakage.gate_warnings(kept)                   # a line of the repo's own style guide is only a warning
         warnings += counts.count_failures(kept, kept_ids, composer.prose_fields(kept))
     for item in day["items"]:
         if item["id"] in held_items:

@@ -226,3 +226,6 @@ __marimo__/
 # silently staling copy of a page that already has one source of truth.
 plan/Plan.html
 plan/Roadmap.html
+
+# Style source texts for a local leakage check (Run 13): someone else's writing, never committed
+style-sources/
